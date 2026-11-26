@@ -16,19 +16,7 @@
 
 ---
 
-## 👥 Authors & Thesis Committee
 
-### Author Details
-* **Md. Tayyab Ameri Turan** — *Student ID: `2102112`* — Department of ECE, HSTU
-* **Md. Al – Imran** — *Student ID: `2102129`* — Department of ECE, HSTU
-* **Tawhid Hasan Santo** — *Student ID: `2102155`* — Department of ECE, HSTU
-
-### Thesis Supervision
-* **Supervisor**: **Dr. Nasrin Sultana** (*Corresponding Author*), Associate Professor, Department of Electronics and Communication Engineering, Hajee Mohammad Danesh Science and Technology University (HSTU)  
-  *Email*: `nasrinsultana@hstu.ac.bd`
-* **Co-Supervisor**: **Dr. Tangina Sultana**, Associate Professor, Department of Electronics and Communication Engineering, Hajee Mohammad Danesh Science and Technology University (HSTU)
-
----
 
 ## 📑 Abstract
 
