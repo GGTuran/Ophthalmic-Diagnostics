@@ -110,89 +110,74 @@ Ophthalmic Diagnostics/
 
 ### 1. End-to-End System Pipeline
 
-```mermaid
-flowchart TD
-    A["Raw Retinal Fundus Images\n(5,335 Original → 16,242 Augmented)"] --> B["Dual-Stage Image Preprocessing\n(preprocess.py)"]
-    
-    subgraph Preprocessing_Stage ["Dual-Stage Frequency & Contrast Enhancement"]
-        B --> B1["CIELAB Color Space Transformation\n(Decouple L channel from A, B)"]
-        B1 --> B2["CLAHE Enhancement\n(clipLimit=2.0, tileGridSize=8x8)"]
-        B1 --> B3["2D Discrete Fourier Transform (DFT)\n(Circular High-Pass Filter Mask, r=30)"]
-        B2 & B3 --> B4["Weighted Luminance Reconstruction\nL_final = 0.8 L_CLAHE + 0.3 L_Fourier"]
-        B4 --> B5["Convert Back to RGB & Standardize (224x224)"]
-    end
-
-    B5 --> C["Stratified Data Partitioning\n(70% Train, 15% Validation, 15% Test)"]
-
-    subgraph Feature_Backbones ["Tri-Branch Deep Feature Extraction"]
-        C --> D1["Branch 1: EfficientNet-B0\n(Unfrozen: features[7:])\nV_eff ∈ R^1280"]
-        C --> D2["Branch 2: VGG16\n(Unfrozen: features[24:])\nV_vgg ∈ R^4096"]
-        C --> D3["Branch 3: ViT-Base/16\n(Unfrozen: blocks[-1])\nV_vit ∈ R^768"]
-    end
-
-    D1 & D2 & D3 --> E["Serial Early Feature Concatenation\nX_fusion = [V_eff ∥ V_vgg ∥ V_vit] ∈ R^6144"]
-
-    subgraph Fusion_Head ["Hierarchical MLP Classification Head"]
-        E --> F1["Linear(6144 → 1024) + BatchNorm1d + ReLU + Dropout(0.5 / 0.4)"]
-        F1 --> F2["Linear(1024 → 512) + BatchNorm1d + ReLU + Dropout(0.5 / 0.3)"]
-        F2 --> F3["Linear(512 → 10 Logits)"]
-    end
-
-    F3 --> G["Softmax Posterior Probability Distribution\nP(y = c | X)"]
-    G --> H["Test-Time Augmentation (TTA)\nHorizontal Flip Averaging"]
-    H --> I["Final 10-Class Disease Diagnosis & Multi-Branch Grad-CAM XAI"]
-
-    style A fill:#e3f2fd,stroke:#1565c0,stroke-width:2px
-    style Preprocessing_Stage fill:#f3e5f5,stroke:#7b1fa2,stroke-width:1px
-    style Feature_Backbones fill:#e8f5e9,stroke:#2e7d32,stroke-width:1px
-    style Fusion_Head fill:#fff3e0,stroke:#e65100,stroke-width:1px
-    style I fill:#e0f2f1,stroke:#00695c,stroke-width:2px
-```
+<p align="center">
+  <img src="image.png" alt="End-to-End Methodological Architecture" width="90%">
+  <br>
+  <em><strong>Figure 1:</strong> Overview of the proposed research methodology — starting from raw fundus images through dual-stage contrast and frequency enhancement, tri-branch deep feature extraction, concatenated fusion head, to multi-class clinical classification.</em>
+</p>
 
 ---
 
-### 2. Dual-Stage Image Enhancement Formulation
+### 2. Dual-Stage Retinal Preprocessing & Image Enhancement
 
-1. **CIELAB Color Space Transformation**: Fundus images are mapped from standard RGB space to CIELAB space to decouple the luminance channel ($L$) from chromatic information ($a$ and $b$), ensuring contrast enhancement does not introduce chromatic distortions:
-   $$\text{RGB} \xrightarrow{\mathcal{T}_{LAB}} \{L, a, b\}$$
-2. **Contrast Limited Adaptive Histogram Equalization (CLAHE)**: Applied directly to the $L$ channel across contextual tiles ($8\times8$ grid) with clip limit $\tau = 2.0$:
-   $$L_{\text{CLAHE}} = \text{CLAHE}(L; \tau=2.0, \text{grid}=(8, 8))$$
-3. **Fourier Domain High-Pass Filtering (2D-DFT)**: The luminance component is transformed to the frequency domain via 2D Discrete Fourier Transform:
-   $$F(u, v) = \sum_{x=0}^{M-1} \sum_{y=0}^{N-1} f(x, y) e^{-j 2\pi \left(\frac{ux}{M} + \frac{vy}{N}\right)}$$
-   A circular high-pass filter mask $H(u, v)$ with cutoff radius $r=30$ suppresses low-frequency illumination variations while preserving sharp lesion margins:
-   $$H(u, v) = \begin{cases} 0, & \text{if } \sqrt{(u - M/2)^2 + (v - N/2)^2} \le 30 \\ 1, & \text{otherwise} \end{cases}$$
-4. **Weighted Reconstruction**: The sharpened Fourier edge response is weighted and combined with CLAHE luminance:
-   $$L_{\text{final}} = 0.8 \cdot L_{\text{CLAHE}} + 0.3 \cdot \text{Normalize}(\text{IDFT}(F_{\text{shifted}} \cdot H))$$
-   The enhanced $L_{\text{final}}$ channel is recombined with original $a, b$ channels and converted back to RGB.
+Retinal fundus images acquired across clinical settings frequently suffer from non-uniform illumination, sensor noise, low contrast around microvascular structures, and camera artifacts. To address this, an automated dual-stage enhancement pipeline is executed:
 
----
+1. **Color Space Decoupling (CIELAB)**:
+   Retinal photographs are first converted from RGB to the CIELAB color space. This cleanly separates lightness (luminance, L) from color components (chrominance, A and B). Applying enhancement strictly to the luminance channel prevents color distortion and shifting, preserving authentic clinical pigmentation.
 
-### 3. Deep Feature Fusion & Fusion Head Mathematics
+2. **Contrast-Limited Adaptive Histogram Equalization (CLAHE)**:
+   Standard histogram equalization often amplifies background noise in homogeneous regions. CLAHE overcomes this by operating across small local contextual tiles (configured as an 8x8 grid with a clip limit of 2.0). Pixels exceeding the limit are uniformly redistributed across the histogram bins, significantly amplifying subtle lesion edges, exudates, and optic disc boundaries.
 
-Each normalized constituent backbone vector is concatenated along the feature dimension:
-$$X_{\text{fusion}} = \left[ V_{\text{eff}} \parallel V_{\text{vgg}} \parallel V_{\text{vit}} \right] \in \mathbb{R}^{D_{\text{total}}}$$
-where $D_{\text{total}} = 1280 + 4096 + 768 = 6144$ dimensions.
+3. **Fourier Domain High-Pass Filtering (2D-DFT)**:
+   The luminance channel is transformed into the spatial frequency domain using a two-dimensional Discrete Fourier Transform. A circular high-pass filter mask (radius of 30) attenuates low-frequency background illumination gradients while sharpening high-frequency microvascular textures, small hemorrhages, and fine retinal nerve fiber layers.
 
-By **Cover's Theorem on Pattern Separability**, projecting non-linearly separable representations into a higher-dimensional unified space increases the likelihood that the underlying distribution becomes linearly separable. The concatenated descriptor is transformed through two nonlinear blocks:
-$$h_1 = \text{Dropout}\left(\text{ReLU}\left(\text{BatchNorm}\left(W_1 X_{\text{fusion}} + b_1\right)\right)\right), \quad W_1 \in \mathbb{R}^{1024 \times 6144}$$
-$$h_2 = \text{Dropout}\left(\text{ReLU}\left(\text{BatchNorm}\left(W_2 h_1 + b_2\right)\right)\right), \quad W_2 \in \mathbb{R}^{512 \times 1024}$$
-$$z = W_3 h_2 + b_3, \quad W_3 \in \mathbb{R}^{10 \times 512}$$
-$$P(y = c \mid X) = \frac{e^{z_c}}{\sum_{j=1}^{10} e^{z_j}}, \quad c \in \{1, 2, \dots, 10\}$$
+4. **Weighted Edge & Contrast Blending**:
+   The inverse Fourier transform converts the high-pass filtered spectrum back to the spatial domain. The resulting edge-enhanced details are weighted and combined directly with the CLAHE contrast image (using an 80% contrast to 30% edge blend ratio). This blended luminance channel is merged back with the original chromatic channels and converted back to RGB.
 
 ---
 
-### 4. Two-Phase Transfer Learning & Optimization Regimen
+### 3. Deep Feature Extraction & Hierarchical Fusion Head
 
-1. **Phase I (Independent Pre-Training)**: EfficientNet-B0, VGG16, and ViT-Base are initialized with ImageNet-1K pre-trained weights. Each model's backbone is frozen while its new 10-class linear projection head is fine-tuned for 10 epochs at base learning rate $\eta = 1\times10^{-4}$.
-2. **Phase II (Strategic Layer Unfreezing with Differential Learning Rates)**:
-   - **EfficientNet-B0**: Unfreeze the final two MBConv blocks (`features[7:]`).
-   - **VGG16**: Unfreeze the final convolutional block (`features[24:]`, from layer 24 onward).
-   - **ViT-Base/16**: Unfreeze the final Transformer Encoder block (`blocks[-1]`).
-   - **Differential Learning Rates**:
-     $$\eta_{\text{backbone}} = 1 \times 10^{-5}, \quad \eta_{\text{fusion\_head}} = 1 \times 10^{-4}$$
-3. **Class-Weighted Categorical Cross-Entropy Loss**:
-   $$L_{\text{WCE}} = - \sum_{c=1}^{10} w_c \cdot y_c \log(\hat{y}_c), \quad w_c = \frac{N}{10 \cdot N_c}$$
-   where $N$ is the total training instances and $N_c$ is the class instance count.
+Rather than relying on a single network that hits an accuracy ceiling, the proposed framework couples three diverse, pre-trained neural network architectures to extract complementary diagnostic perspectives:
+
+* **EfficientNet-B0 (Multi-Scale Convolutions)**:
+  Uses mobile inverted bottleneck convolutions with squeeze-and-excitation attention to capture rich multi-scale convolutional abstractions and fine micro-lesion structures while maintaining an efficient parameter footprint (extracting 1,280 features).
+* **VGG16 (Hierarchical Localized Textures)**:
+  Uses stacked 3x3 convolutional filters with small receptive fields to build deep textural hierarchies, producing rich spatial descriptions of localized pathological textures from its penultimate layer (extracting 4,096 features).
+* **Vision Transformer - ViT-Base/16 (Global Contextual Dependencies)**:
+  Partitions the fundus photograph into non-overlapping 16x16 patches and models long-range spatial relationships across the entire posterior pole using multi-head self-attention, capturing macro-structural geometry such as cup-to-disc ratios and vascular arcades (extracting 768 features).
+
+#### Serial Feature Concatenation & Hierarchical MLP Head
+* **Feature Concatenation**: The individual normalized feature vectors from all three backbones are combined side-by-side into a unified descriptor containing 6,144 combined features. Unifying localized convolutional textures with global self-attention tokens projects the representations into a richer space where complex disease boundaries are easier to separate.
+* **Hierarchical MLP Fusion Head**: A three-stage feedforward neural network processes this combined feature vector:
+  * **First Projection Block**: A dense layer projects the 6,144 features down to 1,024 dimensions, followed by Batch Normalization, ReLU activation, and Dropout to eliminate co-adaptation.
+  * **Second Refinement Block**: A dense layer compresses the representation from 1,024 down to 512 dimensions, followed again by Batch Normalization, ReLU activation, and Dropout.
+  * **Output Classification Layer**: A final dense layer maps the 512 refined features into the 10 diagnostic categories, followed by Softmax to output calibrated posterior class probabilities.
+
+---
+
+### 4. Two-Phase Transfer Learning & Training Regimen
+
+Directly training a 230-million parameter multi-branch hybrid network from scratch on biomedical data causes severe gradient instability and catastrophic forgetting. To ensure stable convergence, a strategic two-phase training protocol was established:
+
+1. **Phase I: Independent Backbone Pre-Training**:
+   EfficientNet-B0, VGG16, and ViT-Base are initialized with ImageNet pre-trained weights. Each network is independently fine-tuned on the retinal dataset for 10 epochs while keeping all backbone layers frozen at a learning rate of 0.0001. This allows their individual classification heads to adapt to ophthalmic patterns before full integration.
+
+2. **Phase II: Strategic Layer Unfreezing with Differential Learning Rates**:
+   The pre-trained backbones and the newly initialized Fusion Head are assembled into a single unified model. To balance domain-specific adaptation with foundational feature retention, selective unfreezing is performed:
+   * Only the final two MBConv blocks of EfficientNet-B0 are unfrozen.
+   * Only the final convolutional block of VGG16 is unfrozen.
+   * Only the final Transformer Encoder block of ViT-Base is unfrozen.
+   * All earlier layers remain completely frozen, meaning over 90% of the network remains locked.
+
+3. **Differential Learning Rate Optimization**:
+   The unfrozen backbone layers are trained using a very conservative learning rate (0.00001) to protect pre-trained weights from distortion. Simultaneously, the newly instantiated Fusion Head is optimized ten times faster (0.0001) for rapid learning.
+
+4. **Class-Weighted Loss & Regularization**:
+   To counteract severe dataset imbalance (where conditions like Diabetic Retinopathy heavily outnumber rare conditions like Pterygium), training uses Weighted Categorical Cross-Entropy Loss, assigning higher penalties to errors on rare disease classes. Optimization is governed by the Adam optimizer with weight decay, a ReduceLROnPlateau learning rate scheduler, and early stopping.
+
+5. **Test-Time Augmentation (TTA)**:
+   During evaluation and inference, each image is evaluated alongside its horizontally flipped version, and the resulting prediction probabilities are averaged to deliver robust and invariant predictions.
 
 ---
 
